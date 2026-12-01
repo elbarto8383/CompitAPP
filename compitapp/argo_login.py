@@ -12,6 +12,7 @@ import base64
 import html
 import re
 import secrets
+import time
 from hashlib import sha256
 from urllib.parse import parse_qs, urljoin, urlsplit
 
@@ -35,6 +36,14 @@ except Exception:  # pragma: no cover
     USER_AGENT = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
                   "Chrome/106.0.0.0 Safari/537.36")
 
+# Indirizzi noti dell'API REST di Argo: quello della libreria (app DiDUP) e quello del portale web «Famiglia».
+INDIRIZZI_API_NOTI = (
+    "https://www.portaleargo.it/appfamiglia/api/rest/",
+    "https://www.portaleargo.it/famiglia/api/rest/",
+)
+_endpoint_attivo = ENDPOINT
+PAUSA_RIPROVA = 2   # secondi prima di riprovare dopo un errore 5xx di Argo
+
 MAX_PASSAGGI = 15
 _CODICE_RE = re.compile(r"[?&#]code=([0-9a-zA-Z._\-]+)")
 _SCHEMA_APP_RE = re.compile(r"""[A-Za-z][A-Za-z0-9+.\-]*://login-callback\?[^"'\s<>\\]+""")
@@ -45,6 +54,15 @@ _ANCHOR_RE = re.compile(r"""<a\b[^>]*\bhref\s*=\s*["']([^"']+)["'][^>]*>(.*?)</a
 
 class ArgoLoginError(Exception):
     """Login ad Argo non riuscito: il messaggio e' pensato per essere letto da una persona."""
+
+
+def _indirizzi_api():
+    """L'indirizzo attivo per primo, poi gli altri noti (senza doppioni)."""
+    risultato = [_endpoint_attivo]
+    for base in (ENDPOINT,) + INDIRIZZI_API_NOTI:
+        if base not in risultato:
+            risultato.append(base)
+    return risultato
 
 
 def _sicuro(url):
@@ -167,14 +185,62 @@ def login(school, username, password, timeout=30, log=None):
         raise ArgoLoginError(f"Argo ha rifiutato lo scambio del codice ({motivo})")
     nota("scambio del codice riuscito (token ottenuto)")
 
-    r = requests.post(ENDPOINT + "login", timeout=timeout, headers={
-        "User-Agent": USER_AGENT, "Content-Type": "Application/json",
-        "Authorization": "Bearer " + tokens["access_token"], "Accept": "Application/json"},
-        json={"clientID": secrets.token_urlsafe(64), "lista-x-auth-token": "[]",
-              "x-auth-token-corrente": "null", "lista-opzioni-notifiche": "{}"})
+    dati = profili(tokens["access_token"], timeout=timeout)
+    nota(f"profilo ottenuto da {_percorso(_endpoint_attivo)} (token non mostrato)")
+    return dati[0]["token"], tokens
+
+
+def endpoint_attivo():
+    """Indirizzo dell'API REST di Argo che ha risposto per ultimo (all'inizio quello della libreria)."""
+    return _endpoint_attivo
+
+
+def _applica_endpoint():
+    """Le chiamate fatte dalla libreria (dashboard, ...) usano il suo ENDPOINT: lo allineiamo a quello attivo."""
     try:
-        token = r.json()["data"][0]["token"]
-    except Exception:
-        raise ArgoLoginError(f"Argo non ha restituito il profilo dopo il login (HTTP {r.status_code})")
-    nota("profilo ottenuto (token non mostrato)")
-    return token, tokens
+        import argofamiglia.argofamiglia as _lib
+        _lib.ENDPOINT = _endpoint_attivo
+    except Exception:  # libreria assente: ci pensa il nostro codice
+        pass
+
+
+def _percorso(base):
+    p = urlsplit(base)
+    return f"{p.netloc}{p.path}"
+
+
+def profili(access_token, timeout=30):
+    """Chiede ad Argo i profili dell'account (uno per figlio: la schermata «Scelta profilo» di DiDUP).
+
+    Prova prima l'indirizzo dell'API che ha funzionato l'ultima volta e, se Argo risponde con un errore
+    (da meta' novembre 2026 l'indirizzo della libreria risponde 503), gli altri indirizzi noti. Un errore
+    del server (5xx) viene riprovato una volta dopo una breve pausa. Ritorna la lista `data` della risposta.
+    Se nessun indirizzo risponde, il messaggio dice cosa ha risposto Argo (mai il token)."""
+    global _endpoint_attivo
+    errori = []
+    for base in _indirizzi_api():
+        for tentativo in (1, 2):
+            try:
+                r = requests.post(base + "login", timeout=timeout, headers={
+                    "User-Agent": USER_AGENT, "Content-Type": "Application/json",
+                    "Authorization": "Bearer " + access_token, "Accept": "Application/json"},
+                    json={"clientID": secrets.token_urlsafe(64), "lista-x-auth-token": "[]",
+                          "x-auth-token-corrente": "null", "lista-opzioni-notifiche": "{}"})
+            except requests.RequestException as e:
+                errori.append(f"{_percorso(base)}: {type(e).__name__}")
+                break
+            try:
+                dati = r.json()["data"]
+                dati[0]["token"]
+            except Exception:
+                errori.append(f"{_percorso(base)}: {_descrivi(r)}")
+                if 500 <= r.status_code < 600 and tentativo == 1:
+                    time.sleep(PAUSA_RIPROVA)
+                    continue
+                break
+            if base != _endpoint_attivo:
+                print(f"[ARGO] L'API di Argo ora risponde su {_percorso(base)} (prima {_percorso(_endpoint_attivo)})")
+            _endpoint_attivo = base
+            _applica_endpoint()
+            return dati
+    raise ArgoLoginError("Argo non ha restituito il profilo dopo il login (" + " | ".join(errori) + ")")

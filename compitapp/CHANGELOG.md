@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.1.4
+
+- **Nessun dato dal registro: Argo rispondeva errore 503 alla richiesta del profilo.** Dalla metà di novembre il login andava a buon fine, ma subito dopo Argo rispondeva `HTTP 503` all'indirizzo dell'API usato dalla libreria (`/appfamiglia/`), così non arrivavano più compiti, voti, bacheca e orario e nel registro compariva `Argo non ha restituito il profilo dopo il login (HTTP 503)`. Ora l'app, se l'indirizzo che usa risponde con un errore, prova anche quello del portale web «Famiglia» (`/famiglia/`) e da quel momento usa quello che funziona, anche per le richieste della dashboard.
+- Un errore passeggero del server di Argo (5xx) viene riprovato una volta dopo due secondi prima di passare all'indirizzo successivo.
+- Se nessun indirizzo risponde, nel registro compare cosa ha risposto Argo (codice, titolo e inizio della pagina) per ciascun indirizzo provato, senza mai scrivere password, codici o token. Così, se Argo cambia ancora qualcosa, si capisce subito dove.
+- Vale anche per l'accesso con SPID/CIE e per la scelta del profilo con più figli.
+
 ## 2.1.3
 
 - **Corretto il login con utente e password, che da fine ottobre non funzionava più** (nel registro compariva `Errore sessione ...: 'location'` e non arrivava più nessun dato). Argo ha aggiunto, alla fine dell'accesso, una pagina intermedia «Accesso completato ... Continua» al posto del reindirizzamento diretto, e la libreria usata finora non la sa seguire. CompitAPP ora fa il login da solo e segue anche quella pagina.
