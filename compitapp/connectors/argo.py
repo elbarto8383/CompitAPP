@@ -5,7 +5,6 @@ Incapsula le chiamate alla libreria argofamiglia e la gestione delle sessioni mu
 
 import datetime
 import json
-import secrets
 import threading
 import time
 from typing import Any, Dict, List, Optional
@@ -69,16 +68,12 @@ class ArgoSpid(ArgoFamiglia):
         super().__init__(school, 'spid', '')
 
     def connect(self):
+        import argo_login
         import spid_auth
         dati = spid_auth.rinnova(self._nome_spid)
         school = self._ArgoFamiglia__school
         self._ArgoFamiglia__login_data = dati
-        r = requests.post(ENDPOINT + "login", timeout=30, headers={
-            "Content-Type": "Application/json", "Accept": "Application/json",
-            "Authorization": "Bearer " + dati["access_token"]},
-            json={"clientID": secrets.token_urlsafe(64), "lista-x-auth-token": "[]",
-                  "x-auth-token-corrente": "null", "lista-opzioni-notifiche": "{}"})
-        token = r.json()["data"][0]["token"]
+        token = argo_login.profili(dati["access_token"])[0]["token"]
         self._ArgoFamiglia__token = token
         self._ArgoFamiglia__headers = {
             "Content-Type": "Application/json",
@@ -113,13 +108,9 @@ def _scegli_profilo(session: ArgoFamiglia, studente: Dict[str, Any]) -> None:
     except (TypeError, ValueError):
         indice = 0
     try:
+        import argo_login
         login_data = session._ArgoFamiglia__login_data
-        r = requests.post(ENDPOINT + "login", timeout=30, headers={
-            "Content-Type": "Application/json", "Accept": "Application/json",
-            "Authorization": "Bearer " + login_data["access_token"]},
-            json={"clientID": secrets.token_urlsafe(64), "lista-x-auth-token": "[]",
-                  "x-auth-token-corrente": "null", "lista-opzioni-notifiche": "{}"})
-        profili = r.json().get('data') or []
+        profili = argo_login.profili(login_data["access_token"])
     except Exception as e:
         print(f"[ARGO] {nome}: elenco profili non disponibile ({e})")
         return
@@ -294,8 +285,9 @@ class ArgoConnector(BaseConnector):
         if not session:
             return None
         dal = datetime.datetime.now() - datetime.timedelta(days=giorni)
+        import argo_login
         risposta = requests.post(
-            ENDPOINT + "dashboard/dashboard",
+            argo_login.endpoint_attivo() + "dashboard/dashboard",
             headers=session._ArgoFamiglia__headers,
             json={"dataultimoaggiornamento": dal.strftime("%Y-%m-%d 00:00:00"),
                   "opzioni": json.dumps(DASHBOARD_OPTIONS)},
