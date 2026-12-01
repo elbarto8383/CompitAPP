@@ -20,7 +20,7 @@ import requests
 
 try:  # stessi valori della libreria, cosi' restano allineati
     from argofamiglia import auth as _auth
-    from argofamiglia.CONSTANTS import ENDPOINT, USER_AGENT
+    from argofamiglia.CONSTANTS import USER_AGENT
     CHALLENGE_URL = _auth.CHALLENGE_URL
     LOGIN_URL = _auth.LOGIN_URL
     TOKEN_URL = _auth.TOKEN_URL
@@ -32,16 +32,19 @@ except Exception:  # pragma: no cover
     TOKEN_URL = "https://auth.portaleargo.it/oauth2/token"
     REDIRECT_URI = "it.argosoft.didup.famiglia.new://login-callback"
     CLIENT_ID = "72fd6dea-d0ab-4bb9-8eaa-3ac24c84886c"
-    ENDPOINT = "https://www.portaleargo.it/famiglia/api/rest/"
     USER_AGENT = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
                   "Chrome/106.0.0.0 Safari/537.36")
 
-# Indirizzi noti dell'API REST di Argo: quello della libreria (app DiDUP) e quello del portale web «Famiglia».
-INDIRIZZI_API_NOTI = (
-    "https://www.portaleargo.it/appfamiglia/api/rest/",
-    "https://www.portaleargo.it/famiglia/api/rest/",
-)
-_endpoint_attivo = ENDPOINT
+# API REST di Argo. Dal 17 novembre 2026 l'indirizzo dell'app (quello della libreria argofamiglia) risponde
+# 503 ai programmi che non sono l'app ufficiale, qualunque intestazione si mandi. Il portale web «Famiglia»
+# (didUP Famiglia Web) serve gli stessi dati con gli stessi percorsi e lo stesso token OAuth: si usa quello,
+# con le intestazioni che manda il portale. L'indirizzo dell'app resta come ultima possibilita'.
+ENDPOINT_FAMIGLIA = "https://didattica.portaleargo.it/famiglia/api/"
+ENDPOINT_APP = "https://www.portaleargo.it/appfamiglia/api/rest/"
+INDIRIZZI_API_NOTI = (ENDPOINT_FAMIGLIA, ENDPOINT_APP)
+ARGO_CLIENT_VERSION = "4.1.0"   # versione di didUP Famiglia Web che il portale dichiara nelle richieste
+_endpoint_attivo = ENDPOINT_FAMIGLIA
+_cod_min_profili = {}           # token del profilo -> codice scuola (codMin) che Argo associa a quel profilo
 PAUSA_RIPROVA = 2   # secondi prima di riprovare dopo un errore 5xx di Argo
 
 MAX_PASSAGGI = 15
@@ -59,10 +62,28 @@ class ArgoLoginError(Exception):
 def _indirizzi_api():
     """L'indirizzo attivo per primo, poi gli altri noti (senza doppioni)."""
     risultato = [_endpoint_attivo]
-    for base in (ENDPOINT,) + INDIRIZZI_API_NOTI:
+    for base in INDIRIZZI_API_NOTI:
         if base not in risultato:
             risultato.append(base)
     return risultato
+
+
+def intestazioni_api(access_token, token_profilo=None, cod_min=None):
+    """Intestazioni delle richieste all'API di Argo, come le manda il portale web «Famiglia».
+    `token_profilo` (x-auth-token) e `cod_min` (x-cod-min) servono per le richieste legate a un profilo."""
+    h = {"User-Agent": USER_AGENT, "Content-Type": "Application/json", "Accept": "Application/json",
+         "Authorization": "Bearer " + access_token,
+         "argo-client-version": ARGO_CLIENT_VERSION, "os-type": "WEB"}
+    if token_profilo:
+        h["x-auth-token"] = token_profilo
+    if cod_min:
+        h["x-cod-min"] = cod_min
+    return h
+
+
+def cod_min_di(token_profilo):
+    """Codice scuola (codMin) che Argo ha indicato per quel profilo, se lo ha indicato."""
+    return _cod_min_profili.get(token_profilo)
 
 
 def _sicuro(url):
@@ -204,6 +225,14 @@ def _applica_endpoint():
         pass
 
 
+def _corpo_login(base):
+    """Il portale web chiede il profilo con un corpo vuoto; l'app (indirizzo vecchio) con un identificativo."""
+    if base == ENDPOINT_APP:
+        return {"clientID": secrets.token_urlsafe(64), "lista-x-auth-token": "[]",
+                "x-auth-token-corrente": "null", "lista-opzioni-notifiche": "{}"}
+    return {}
+
+
 def _percorso(base):
     p = urlsplit(base)
     return f"{p.netloc}{p.path}"
@@ -212,20 +241,18 @@ def _percorso(base):
 def profili(access_token, timeout=30):
     """Chiede ad Argo i profili dell'account (uno per figlio: la schermata «Scelta profilo» di DiDUP).
 
-    Prova prima l'indirizzo dell'API che ha funzionato l'ultima volta e, se Argo risponde con un errore
-    (da meta' novembre 2026 l'indirizzo della libreria risponde 503), gli altri indirizzi noti. Un errore
-    del server (5xx) viene riprovato una volta dopo una breve pausa. Ritorna la lista `data` della risposta.
-    Se nessun indirizzo risponde, il messaggio dice cosa ha risposto Argo (mai il token)."""
+    Prova prima l'indirizzo che ha funzionato l'ultima volta (all'inizio quello del portale web «Famiglia»;
+    da meta' novembre 2026 quello dell'app risponde 503) e, se Argo risponde con un errore, gli altri indirizzi
+    noti. Un errore del server (5xx) sul primo indirizzo viene riprovato una volta dopo una breve pausa.
+    Ritorna la lista `data` della risposta. Se nessun indirizzo risponde, il messaggio dice cosa ha risposto
+    Argo (mai il token)."""
     global _endpoint_attivo
     errori = []
-    for base in _indirizzi_api():
-        for tentativo in (1, 2):
+    for posizione, base in enumerate(_indirizzi_api()):
+        for tentativo in ((1, 2) if posizione == 0 else (1,)):
             try:
-                r = requests.post(base + "login", timeout=timeout, headers={
-                    "User-Agent": USER_AGENT, "Content-Type": "Application/json",
-                    "Authorization": "Bearer " + access_token, "Accept": "Application/json"},
-                    json={"clientID": secrets.token_urlsafe(64), "lista-x-auth-token": "[]",
-                          "x-auth-token-corrente": "null", "lista-opzioni-notifiche": "{}"})
+                r = requests.post(base + "login", timeout=timeout, headers=intestazioni_api(access_token),
+                                  json=_corpo_login(base))
             except requests.RequestException as e:
                 errori.append(f"{_percorso(base)}: {type(e).__name__}")
                 break
@@ -242,5 +269,8 @@ def profili(access_token, timeout=30):
                 print(f"[ARGO] L'API di Argo ora risponde su {_percorso(base)} (prima {_percorso(_endpoint_attivo)})")
             _endpoint_attivo = base
             _applica_endpoint()
+            for profilo in dati:
+                if isinstance(profilo, dict) and profilo.get("token") and profilo.get("codMin"):
+                    _cod_min_profili[profilo["token"]] = profilo["codMin"]
             return dati
     raise ArgoLoginError("Argo non ha restituito il profilo dopo il login (" + " | ".join(errori) + ")")

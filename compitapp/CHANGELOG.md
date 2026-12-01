@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.1.5
+
+- **Di nuovo i dati dal registro: passaggio all'API del portale web «Famiglia».** Dal 17 novembre 2026 Argo risponde `HTTP 503` («Service Temporarily Unavailable») a chi chiede il profilo all'indirizzo dell'app DiDUP (`www.portaleargo.it/appfamiglia/api/rest/`, quello usato dalla libreria `argofamiglia`) e non è l'app ufficiale, qualunque intestazione si mandi. Il portale web didUP Famiglia serve gli stessi dati con gli stessi percorsi e lo stesso token di accesso: ora CompitAPP usa `didattica.portaleargo.it/famiglia/api/` con le intestazioni che manda il portale (`argo-client-version`, `os-type`) e con il codice scuola (`x-cod-min`) che Argo indica nel profilo. Lo stesso indirizzo vale per compiti, voti, assenze, bacheca, orario e allegati, e per l'accesso con SPID/CIE.
+- L'indirizzo dell'app resta come ultima possibilità, se un giorno quello del portale non rispondesse.
+- **Meno richieste quando Argo rifiuta il login.** Dopo un login fallito CompitAPP aspetta 5 minuti prima di riprovare, invece di tentare di nuovo a ogni sincronizzazione (compiti, voti, assenze, bacheca): tante richieste ravvicinate a un Argo che già rifiuta non aiutano. Il messaggio nel registro dice quando si riprova.
+- Se nessun indirizzo risponde, nel registro compare cosa ha risposto Argo (codice, titolo e inizio pagina), senza mai scrivere password, codici o token.
+- La correzione si basa sul comportamento osservato da altri progetti che parlano con Argo: all'uscita non era ancora stata provata su un account reale. Se dopo l'aggiornamento il registro mostra ancora errori, il messaggio dice quale indirizzo ha risposto e come.
+
 ## 2.1.4
 
 - **Nessun dato dal registro: Argo rispondeva errore 503 alla richiesta del profilo.** Dalla metà di novembre il login andava a buon fine, ma subito dopo Argo rispondeva `HTTP 503` all'indirizzo dell'API usato dalla libreria (`/appfamiglia/`), così non arrivavano più compiti, voti, bacheca e orario e nel registro compariva `Argo non ha restituito il profilo dopo il login (HTTP 503)`. Ora l'app, se l'indirizzo che usa risponde con un errore, prova anche quello del portale web «Famiglia» (`/famiglia/`) e da quel momento usa quello che funziona, anche per le richieste della dashboard.
