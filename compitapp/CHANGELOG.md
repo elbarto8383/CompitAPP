@@ -6,7 +6,8 @@
 - L'indirizzo dell'app resta come ultima possibilità, se un giorno quello del portale non rispondesse.
 - **Meno richieste quando Argo rifiuta il login.** Dopo un login fallito CompitAPP aspetta 5 minuti prima di riprovare, invece di tentare di nuovo a ogni sincronizzazione (compiti, voti, assenze, bacheca): tante richieste ravvicinate a un Argo che già rifiuta non aiutano. Il messaggio nel registro dice quando si riprova.
 - Se nessun indirizzo risponde, nel registro compare cosa ha risposto Argo (codice, titolo e inizio pagina), senza mai scrivere password, codici o token.
-- La correzione si basa sul comportamento osservato da altri progetti che parlano con Argo: all'uscita non era ancora stata provata su un account reale. Se dopo l'aggiornamento il registro mostra ancora errori, il messaggio dice quale indirizzo ha risposto e come.
+- **Verificato su un account reale il 1° dicembre 2026**: dopo l'aggiornamento il login riesce e i dati tornano a essere letti (i sensori dei compiti di oggi e di domani si aggiornano di nuovo). Se in futuro Argo cambiasse ancora qualcosa, il registro dice quale indirizzo ha risposto e come.
+- Grazie ai progetti [didupAPI-wrapper](https://github.com/Rocciadura/didupAPI-wrapper), [portaleargo-api](https://github.com/DanielVd/portaleargo-api) e [minerva-android](https://github.com/lpaladini1980/minerva-android), che hanno incontrato lo stesso blocco dal 17 novembre e hanno documentato il passaggio all'API del portale web «Famiglia»: da lì vengono l'indirizzo, le intestazioni e il codice scuola del profilo usati in questa versione.
 
 ## 2.1.4
 
