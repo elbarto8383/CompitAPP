@@ -13,11 +13,10 @@ import requests
 
 try:
     from argofamiglia import ArgoFamiglia
-    from argofamiglia.CONSTANTS import DASHBOARD_OPTIONS, ENDPOINT
+    from argofamiglia.CONSTANTS import DASHBOARD_OPTIONS
 except ImportError:
     ArgoFamiglia = Any  # type: ignore
     DASHBOARD_OPTIONS = {}
-    ENDPOINT = "https://www.portaleargo.it/famiglia/api/rest/"
 
 from .base import BaseConnector
 
@@ -33,11 +32,18 @@ SPID_ETA_MAX = 45 * 60
 _sessioni_creata: Dict[str, float] = {}
 _sessione_lock = threading.RLock()
 
+# Dopo un login fallito non se ne tenta un altro subito: ogni sincronizzazione (compiti, voti, assenze,
+# bacheca, registro) ne farebbe uno, e tante richieste ravvicinate a un Argo che gia' rifiuta peggiorano
+# le cose. Passati questi secondi si riprova da capo.
+PAUSA_DOPO_LOGIN_FALLITO = 300
+_login_falliti: Dict[str, float] = {}
+
 
 def _reset_session(nome: str) -> None:
     """Dimentica la sessione di `nome` (usata anche da app.py al ricollegamento SPID)."""
     _sessions.pop(nome, None)
     _sessioni_creata.pop(nome, None)
+    _login_falliti.pop(nome, None)
 
 
 class ArgoPassword(ArgoFamiglia):
@@ -50,12 +56,8 @@ class ArgoPassword(ArgoFamiglia):
         token, tokens = argo_login.login(school, self._ArgoFamiglia__username, self._ArgoFamiglia__password)
         self._ArgoFamiglia__token = token
         self._ArgoFamiglia__login_data = tokens
-        self._ArgoFamiglia__headers = {
-            "Content-Type": "Application/json",
-            "Authorization": "Bearer " + tokens["access_token"],
-            "Accept": "Application/json",
-            "x-cod-min": school,
-            "x-auth-token": token}
+        self._ArgoFamiglia__headers = argo_login.intestazioni_api(
+            tokens["access_token"], token, argo_login.cod_min_di(token) or school)
         return self
 
 
@@ -75,12 +77,8 @@ class ArgoSpid(ArgoFamiglia):
         self._ArgoFamiglia__login_data = dati
         token = argo_login.profili(dati["access_token"])[0]["token"]
         self._ArgoFamiglia__token = token
-        self._ArgoFamiglia__headers = {
-            "Content-Type": "Application/json",
-            "Authorization": "Bearer " + dati["access_token"],
-            "Accept": "Application/json",
-            "x-cod-min": school,
-            "x-auth-token": token}
+        self._ArgoFamiglia__headers = argo_login.intestazioni_api(
+            dati["access_token"], token, argo_login.cod_min_di(token) or school)
         return self
 
 
@@ -129,6 +127,8 @@ def _scegli_profilo(session: ArgoFamiglia, studente: Dict[str, Any]) -> None:
     if token:
         session._ArgoFamiglia__token = token
         session._ArgoFamiglia__headers["x-auth-token"] = token
+        if profili[indice - 1].get('codMin'):
+            session._ArgoFamiglia__headers["x-cod-min"] = profili[indice - 1]['codMin']
         print(f"[ARGO] {nome}: uso il profilo {indice} di {len(profili)}")
 
 
@@ -232,6 +232,8 @@ class ArgoConnector(BaseConnector):
                 if spid and nome in _sessions and time.time() - _sessioni_creata.get(nome, 0) > SPID_ETA_MAX:
                     _sessions.pop(nome, None)
                 if nome not in _sessions:
+                    if time.time() - _login_falliti.get(nome, 0) < PAUSA_DOPO_LOGIN_FALLITO:
+                        return None
                     if spid:
                         _sessions[nome] = ArgoSpid(self.studente['codice_scuola'], nome)
                     else:
@@ -242,11 +244,14 @@ class ArgoConnector(BaseConnector):
                         )
                     _sessioni_creata[nome] = time.time()
                     _scegli_profilo(_sessions[nome], self.studente)
+                    _login_falliti.pop(nome, None)
                     print(f"[ARGO] Sessione creata per {nome}")
                 return _sessions[nome]
             except Exception as e:
-                print(f"[ARGO] Errore sessione {nome}: {e}")
+                print(f"[ARGO] Errore sessione {nome}: {e}"
+                      f" — nuovo tentativo tra {PAUSA_DOPO_LOGIN_FALLITO // 60} minuti")
                 _sessions.pop(nome, None)
+                _login_falliti[nome] = time.time()
                 return None
 
     def reset_session(self) -> None:

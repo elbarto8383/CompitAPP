@@ -24,6 +24,7 @@ class TestSpidConnector(unittest.TestCase):
 
     def setUp(self):
         argo_mod._sessions.clear()
+        argo_mod._login_falliti.clear()
         argo_mod._sessioni_creata.clear()
 
     def test_get_studenti_accetta_spid_senza_username(self):
